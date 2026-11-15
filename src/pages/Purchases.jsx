@@ -118,15 +118,61 @@ export default function Purchases() {
         );
       }
 
-      // Cartas que serão registradas dentro da compra
-      const cardsPurchased = selectedCards.map((card) => ({
-        collection_card_id: card.id,
-        card_id: card.card_id,
-        card_name: card.card_name,
-        quantity: Number(card.purchaseQuantity || 1),
-        purchase_mode: card.purchaseMode,
-        image_url: card.image_url || "",
-      }));
+      // Busca compras anteriores para preservar o estado original
+      // mesmo quando houver várias compras da mesma entrada da coleção.
+      const previousPurchases = await entities.Purchase.list(
+        "-created_date",
+        500
+      );
+
+      // Cartas que serão registradas dentro da compra.
+      // Guardamos os valores anteriores para permitir o estorno posterior.
+      const cardsPurchased = selectedCards.map((card) => {
+        const earlierRecords = previousPurchases
+          .filter((purchase) =>
+            Array.isArray(purchase.cards_purchased) &&
+            purchase.cards_purchased.some(
+              (purchasedCard) =>
+                String(purchasedCard.collection_card_id || "") ===
+                String(card.id)
+            )
+          )
+          .sort((a, b) =>
+            new Date(a.created_date || a.date || 0).getTime() -
+            new Date(b.created_date || b.date || 0).getTime()
+          );
+
+        const firstLinkedCard = earlierRecords
+          .flatMap((purchase) => purchase.cards_purchased || [])
+          .find(
+            (purchasedCard) =>
+              String(purchasedCard.collection_card_id || "") ===
+              String(card.id)
+          );
+
+        return {
+          collection_card_id: card.id,
+          card_id: card.card_id,
+          card_name: card.card_name,
+          quantity: Number(card.purchaseQuantity || 1),
+          purchase_mode: card.purchaseMode,
+          image_url: card.image_url || "",
+          previous_quantity: Number(card.quantity || 0),
+          previous_status: card.status || "",
+          previous_purchase_price: Number(card.purchase_price || 0),
+          // A última compra vinculada não deve sobrescrever o estado
+          // anterior à primeira compra ainda existente.
+          restore_status:
+            firstLinkedCard?.restore_status ??
+            firstLinkedCard?.previous_status ??
+            card.status ??
+            "not_purchased",
+          restore_purchase_price:
+            firstLinkedCard?.restore_purchase_price ??
+            firstLinkedCard?.previous_purchase_price ??
+            Number(card.purchase_price || 0),
+        };
+      });
 
       // =========================
       // 1. CRIAR REGISTRO DA COMPRA
@@ -140,6 +186,8 @@ export default function Purchases() {
   notes: notes.trim(),
   cards_purchased: cardsPurchased,
 });
+
+      const updatedCards = [];
 
       try {
         // =========================
@@ -167,23 +215,48 @@ export default function Purchases() {
               status: "owned",
             }
           );
+
+          updatedCards.push({
+            id: card.id,
+            quantity: currentQuantity,
+            status: card.status,
+            purchase_price: Number(card.purchase_price || 0),
+          });
         }
 
         return purchase;
       } catch (error) {
-        // =========================
-        // 3. SE A COLEÇÃO FALHAR,
-        //    REMOVE A COMPRA CRIADA
-        // =========================
+        // Se uma atualização falhar no meio do processo,
+        // tenta restaurar as cartas já atualizadas.
+        for (const previousCard of updatedCards.reverse()) {
+          try {
+            await entities.CollectionCard.update(
+              previousCard.id,
+              {
+                quantity: previousCard.quantity,
+                status: previousCard.status,
+                purchase_price: previousCard.purchase_price,
+              }
+            );
+          } catch (rollbackError) {
+            console.error(
+              "Falha ao restaurar carta após erro na compra:",
+              rollbackError
+            );
+          }
+        }
 
         try {
           await entities.Purchase.delete(purchase.id);
-        } catch {
-          // Ignora erro de exclusão
+        } catch (deleteError) {
+          console.error(
+            "Falha ao remover registro de compra incompleto:",
+            deleteError
+          );
         }
 
         throw new Error(
-          "A compra foi criada, mas não foi possível atualizar a coleção."
+          "A compra foi criada, mas não foi possível atualizar a coleção. As alterações parciais foram revertidas quando possível."
         );
       }
     },
@@ -218,20 +291,176 @@ export default function Purchases() {
   // =========================
 
   const deletePurchase = useMutation({
-      mutationFn: (id) =>
-        entities.Purchase.delete(id),
+    mutationFn: async (purchase) => {
+      const purchaseList = await entities.Purchase.list(
+        "-created_date",
+        500
+      );
+      const collectionList = await entities.CollectionCard.list(
+        "-created_date",
+        500
+      );
 
-    onSuccess: () => {
+      const otherPurchases = purchaseList.filter(
+        (item) => item.id !== purchase.id
+      );
+      const cardsPurchased = Array.isArray(purchase.cards_purchased)
+        ? purchase.cards_purchased
+        : [];
+
+      const updatedCards = [];
+      let legacyCards = 0;
+      let missingCards = 0;
+      let incompleteSnapshots = 0;
+
+      try {
+        for (const purchasedCard of cardsPurchased) {
+          const collectionCardId = purchasedCard.collection_card_id;
+
+          // Registros antigos não guardavam o ID da linha da coleção.
+          // Não tentamos adivinhar qual cópia alterar usando apenas card_id.
+          if (!collectionCardId) {
+            legacyCards++;
+            continue;
+          }
+
+          const collectionCard = collectionList.find(
+            (card) => String(card.id) === String(collectionCardId)
+          );
+
+          if (!collectionCard) {
+            missingCards++;
+            continue;
+          }
+
+          const hasRestoreSnapshot =
+            purchasedCard.restore_status !== undefined ||
+            purchasedCard.previous_status !== undefined ||
+            purchasedCard.restore_purchase_price !== undefined ||
+            purchasedCard.previous_purchase_price !== undefined;
+
+          if (!hasRestoreSnapshot) {
+            incompleteSnapshots++;
+          }
+
+          const quantity = Math.max(
+            1,
+            Number(purchasedCard.quantity || 1)
+          );
+          const currentQuantity = Number(
+            collectionCard.quantity || 0
+          );
+          const mode = purchasedCard.purchase_mode || "additional";
+
+          // Estorna somente a quantidade adicionada por esta compra.
+          // Compras marcadas como "existing" nunca aumentaram a quantidade.
+          const nextQuantity =
+            mode === "additional"
+              ? Math.max(0, currentQuantity - quantity)
+              : currentQuantity;
+
+          const hasOtherLinkedPurchases = otherPurchases.some(
+            (otherPurchase) =>
+              Array.isArray(otherPurchase.cards_purchased) &&
+              otherPurchase.cards_purchased.some(
+                (otherCard) =>
+                  String(otherCard.collection_card_id || "") ===
+                  String(collectionCardId)
+              )
+          );
+
+          // Se ainda existir outra compra vinculada à mesma linha,
+          // mantemos o estado comprado. A última exclusão restaura
+          // o estado anterior à primeira compra ainda registrada.
+          const nextStatus = hasOtherLinkedPurchases
+            ? collectionCard.status
+            : purchasedCard.restore_status ??
+              purchasedCard.previous_status ??
+              collectionCard.status;
+
+          const nextPurchasePrice = hasOtherLinkedPurchases
+            ? collectionCard.purchase_price
+            : purchasedCard.restore_purchase_price ??
+              purchasedCard.previous_purchase_price ??
+              collectionCard.purchase_price;
+
+          updatedCards.push({
+            id: collectionCard.id,
+            quantity: currentQuantity,
+            status: collectionCard.status,
+            purchase_price: collectionCard.purchase_price,
+          });
+
+          await entities.CollectionCard.update(
+            collectionCard.id,
+            {
+              quantity: nextQuantity,
+              status: nextStatus,
+              purchase_price: nextPurchasePrice,
+            }
+          );
+        }
+
+        // Só exclui o histórico depois que o estorno na coleção terminar.
+        await entities.Purchase.delete(purchase.id);
+
+        return {
+          legacyCards,
+          missingCards,
+          incompleteSnapshots,
+        };
+      } catch (error) {
+        // Se o estorno ou a exclusão falhar, tenta devolver a coleção
+        // ao estado em que estava antes desta tentativa.
+        for (const previousCard of updatedCards.reverse()) {
+          try {
+            await entities.CollectionCard.update(
+              previousCard.id,
+              {
+                quantity: previousCard.quantity,
+                status: previousCard.status,
+                purchase_price: previousCard.purchase_price,
+              }
+            );
+          } catch (rollbackError) {
+            console.error(
+              "Falha ao desfazer o estorno da compra:",
+              rollbackError
+            );
+          }
+        }
+
+        throw error;
+      }
+    },
+
+    onSuccess: (result) => {
       queryClient.invalidateQueries({
         queryKey: ["purchases"],
       });
+      queryClient.invalidateQueries({
+        queryKey: ["collection"],
+      });
 
-      toast.success("Compra excluída.");
+      if (
+        result.legacyCards > 0 ||
+        result.missingCards > 0 ||
+        result.incompleteSnapshots > 0
+      ) {
+        toast.success(
+          "Compra excluída. Alguns itens antigos não tinham dados completos para restaurar todos os campos da coleção."
+        );
+      } else {
+        toast.success(
+          "Compra excluída e coleção restaurada com sucesso!"
+        );
+      }
     },
 
-    onError: () => {
+    onError: (error) => {
       toast.error(
-        "Não foi possível excluir a compra."
+        error.message ||
+          "Não foi possível excluir e estornar a compra."
       );
     },
   });
@@ -548,11 +777,11 @@ export default function Purchases() {
 
                     if (
                       window.confirm(
-                        "Deseja realmente excluir esta compra?"
+                        "Deseja excluir esta compra e estornar as alterações vinculadas na coleção?"
                       )
                     ) {
                       deletePurchase.mutate(
-                        purchase.id
+                        purchase
                       );
                     }
 
