@@ -88,11 +88,43 @@ export default function Purchases() {
         throw new Error("Selecione pelo menos uma carta.");
       }
 
+      // Cada carta precisa indicar se a cópia já estava cadastrada
+      // ou se a compra representa uma cópia adicional.
+      const missingPurchaseMode = selectedCards.some(
+        (card) =>
+          card.purchaseMode !== "existing" &&
+          card.purchaseMode !== "additional"
+      );
+
+      if (missingPurchaseMode) {
+        throw new Error(
+          "Escolha se cada carta já estava cadastrada ou se é uma cópia adicional."
+        );
+      }
+
+      const invalidExistingQuantity = selectedCards.some((card) => {
+        const quantity = Number(card.purchaseQuantity || 1);
+        const currentQuantity = Number(card.quantity || 0);
+
+        return (
+          card.purchaseMode === "existing" &&
+          quantity > currentQuantity
+        );
+      });
+
+      if (invalidExistingQuantity) {
+        throw new Error(
+          "A quantidade comprada não pode ser maior que a quantidade já cadastrada na coleção."
+        );
+      }
+
       // Cartas que serão registradas dentro da compra
       const cardsPurchased = selectedCards.map((card) => ({
+        collection_card_id: card.id,
         card_id: card.card_id,
         card_name: card.card_name,
         quantity: Number(card.purchaseQuantity || 1),
+        purchase_mode: card.purchaseMode,
         image_url: card.image_url || "",
       }));
 
@@ -121,13 +153,20 @@ export default function Purchases() {
 
           const currentQuantity = Number(card.quantity || 0);
 
-         await entities.CollectionCard.update(
-  card.id,
-  {
-    quantity: currentQuantity + purchaseQuantity,
-    status: "owned",
-  }
-);
+          // Se a cópia já estava cadastrada, não soma novamente.
+          // Se for uma cópia adicional, aumenta a quantidade.
+          const nextQuantity =
+            card.purchaseMode === "additional"
+              ? currentQuantity + purchaseQuantity
+              : currentQuantity;
+
+          await entities.CollectionCard.update(
+            card.id,
+            {
+              quantity: nextQuantity,
+              status: "owned",
+            }
+          );
         }
 
         return purchase;
@@ -218,13 +257,15 @@ export default function Purchases() {
 
   function toggleCard(card) {
     setSelectedCards((current) => {
+      // Usa o ID do registro da coleção, não apenas o ID da carta.
+      // Assim, cópias em registros separados podem ser selecionadas individualmente.
       const exists = current.some(
-        (item) => item.card_id === card.card_id
+        (item) => item.id === card.id
       );
 
       if (exists) {
         return current.filter(
-          (item) => item.card_id !== card.card_id
+          (item) => item.id !== card.id
         );
       }
 
@@ -233,6 +274,7 @@ export default function Purchases() {
         {
           ...card,
           purchaseQuantity: 1,
+          purchaseMode: "",
         },
       ];
     });
@@ -593,8 +635,7 @@ export default function Purchases() {
                     const selectedCard =
                       selectedCards.find(
                         (item) =>
-                          item.card_id ===
-                          card.card_id
+                          item.id === card.id
                       );
 
                     const selected =
@@ -604,12 +645,13 @@ export default function Purchases() {
 
                       <div
                         key={card.id}
-                        className={`w-full flex items-center gap-3 p-2 rounded-xl text-left border transition ${
+                        className={`w-full p-2 rounded-xl text-left border transition ${
                           selected
                             ? "border-primary bg-primary/10"
                             : "border-border/30 bg-secondary/50"
                         }`}
                       >
+                        <div className="flex items-center gap-3">
 
                         {/* CHECKBOX */}
 
@@ -651,56 +693,98 @@ export default function Purchases() {
 
                         </div>
 
-                        {/* QUANTIDADE COMPRADA */}
+                      </div>
 
-                        {selected && (
+                      {/* OPÇÃO C: TIPO DE CÓPIA E QUANTIDADE */}
 
-                          <div className="w-20 shrink-0">
+                      {selected && (
+                        <div className="mt-2 grid grid-cols-1 gap-2">
+                          <div>
+                            <Label className="text-[10px] text-muted-foreground">
+                              Como registrar esta compra?
+                            </Label>
 
-                            <Label className="text-[9px] text-muted-foreground">
-                              Comprar
+                            <select
+                              value={selectedCard.purchaseMode || ""}
+                              onChange={(e) => {
+                                const value = e.target.value;
+
+                                setSelectedCards((current) =>
+                                  current.map((item) =>
+                                    item.id === card.id
+                                      ? {
+                                          ...item,
+                                          purchaseMode: value,
+                                          purchaseQuantity:
+                                            value === "existing"
+                                              ? Math.min(
+                                                  Number(item.purchaseQuantity || 1),
+                                                  Math.max(1, Number(card.quantity || 1))
+                                                )
+                                              : item.purchaseQuantity,
+                                        }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="w-full h-9 mt-1 rounded-md bg-secondary border border-border/50 px-2 text-xs text-foreground"
+                            >
+                              <option value="">
+                                Selecione uma opção...
+                              </option>
+                              <option value="existing">
+                                Cópia já cadastrada (não soma)
+                              </option>
+                              <option value="additional">
+                                Nova cópia adicional (soma)
+                              </option>
+                            </select>
+                          </div>
+
+                          <div className="w-28">
+                            <Label className="text-[10px] text-muted-foreground">
+                              Quantidade comprada
                             </Label>
 
                             <Input
                               type="number"
                               min="1"
-                              value={
-                                selectedCard.purchaseQuantity
+                              max={
+                                selectedCard.purchaseMode === "existing"
+                                  ? Math.max(1, Number(card.quantity || 1))
+                                  : undefined
                               }
+                              value={selectedCard.purchaseQuantity}
                               onChange={(e) => {
-
-                                const value =
-                                  Math.max(
-                                    1,
-                                    parseInt(
-                                      e.target.value,
-                                      10
-                                    ) || 1
-                                  );
-
-                                setSelectedCards(
-                                  (current) =>
-                                    current.map(
-                                      (item) =>
-                                        item.card_id ===
-                                        card.card_id
-                                          ? {
-                                              ...item,
-                                              purchaseQuantity:
-                                                value,
-                                            }
-                                          : item
-                                    )
+                                const value = Math.max(
+                                  1,
+                                  parseInt(e.target.value, 10) || 1
                                 );
 
+                                setSelectedCards((current) =>
+                                  current.map((item) =>
+                                    item.id === card.id
+                                      ? {
+                                          ...item,
+                                          purchaseQuantity: value,
+                                        }
+                                      : item
+                                  )
+                                );
                               }}
                               className="bg-secondary border-border/50 h-8 mt-1 text-xs"
                             />
-
                           </div>
 
-                        )}
-
+                          <p className="text-[10px] text-muted-foreground">
+                            {selectedCard.purchaseMode === "existing"
+                              ? "A quantidade na coleção será mantida; apenas o status passará para Comprada."
+                              : selectedCard.purchaseMode === "additional"
+                                ? "A quantidade informada será somada à quantidade atual da coleção."
+                                : "Escolha uma opção para definir como a quantidade da coleção será atualizada."}
+                          </p>
+                        </div>
+                      )}
                       </div>
 
                     );
