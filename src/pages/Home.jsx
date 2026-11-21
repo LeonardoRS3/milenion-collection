@@ -11,7 +11,12 @@ import ImportListModal from "@/components/collection/ImportListModal";
 import ActiveGoalsSection from "@/components/home/ActiveGoalsSection";
 import { Loader2 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useAuth } from "@/lib/AuthContext";
+import {
+  useAuth,
+  getUserDisplayName,
+  getUserAvatarUrl,
+  getUserAvatarInitial,
+} from "@/lib/AuthContext";
 
 export default function Home() {
   const [addCardOpen, setAddCardOpen] = useState(false);
@@ -52,20 +57,9 @@ export default function Home() {
     .sort((a, b) => (b.current_price || 0) - (a.current_price || 0))
     .slice(0, 6);
   
-  const displayName =
-    user?.nickname ||
-    user?.full_name ||
-    user?.name ||
-    user?.email ||
-    "Colecionador";
-  
-  const avatarUrl =
-    user?.avatar_url ||
-    user?.picture ||
-    user?.avatar ||
-    "";
-  
-  const avatarInitial = displayName.trim().charAt(0).toUpperCase() || "M";
+  const displayName = getUserDisplayName(user);
+  const avatarUrl = getUserAvatarUrl(user);
+  const avatarInitial = getUserAvatarInitial(user);
   
   if (isLoading) {
     return (
@@ -93,7 +87,7 @@ export default function Home() {
 
         <Link
           to="/profile"
-          aria-label="Abrir perfil"
+          aria-label={`Abrir perfil de ${displayName}`}
           title="Abrir perfil"
           className="rounded-full focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-background"
         >

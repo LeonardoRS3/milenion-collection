@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { entities } from "@/api/entityClient";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   LogOut,
   Layers,
@@ -10,50 +12,57 @@ import {
   BookOpen,
   History,
   ChevronRight,
+  Pencil,
+  Check,
+  X,
+  Loader2,
 } from "lucide-react";
 import { motion } from "framer-motion";
+import { useToast } from "@/components/ui/use-toast";
 import StatCard from "@/components/ui/StatCard";
-import { useAuth } from "@/lib/AuthContext";
+import {
+  useAuth,
+  getUserDisplayName,
+  getUserAvatarUrl,
+  getUserAvatarInitial,
+} from "@/lib/AuthContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 export default function Profile() {
-  const { user, logout } = useAuth();
-  
+  const { user, logout, updateProfile } = useAuth();
+  const { toast } = useToast();
+  const [isEditingNickname, setIsEditingNickname] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState(user?.nickname || "");
+  const [isSavingNickname, setIsSavingNickname] = useState(false);
+
+  useEffect(() => {
+    setNicknameDraft(user?.nickname || "");
+  }, [user?.id, user?.nickname]);
+
   const { data: collection = [] } = useQuery({
     queryKey: ["collection"],
     queryFn: () => entities.CollectionCard.list("-created_date", 500),
   });
-  
+
   const { data: wishlist = [] } = useQuery({
     queryKey: ["wishlist"],
     queryFn: () => entities.WishlistCard.list("-created_date", 200),
   });
-  
+
   const { data: decks = [] } = useQuery({
     queryKey: ["decks"],
     queryFn: () => entities.Deck.list("-created_date", 50),
   });
-  
+
   const { data: purchases = [] } = useQuery({
     queryKey: ["purchases"],
     queryFn: () => entities.Purchase.list("-created_date", 500),
   });
-  
-  const displayName =
-    user?.nickname ||
-    user?.full_name ||
-    user?.name ||
-    "Colecionador";
-  
-  const avatarUrl =
-    user?.avatar_url ||
-    user?.picture ||
-    user?.avatar ||
-    "";
-  
-  const avatarInitial =
-    displayName.trim().charAt(0).toUpperCase() || "M";
-  
+
+  const displayName = getUserDisplayName(user);
+  const avatarUrl = getUserAvatarUrl(user);
+  const avatarInitial = getUserAvatarInitial(user);
+
   const totalCards = collection.reduce(
     (sum, c) => sum + (c.quantity || 1),
     0
@@ -67,16 +76,47 @@ export default function Profile() {
     0
   );
   const wishlistPending = wishlist.filter((w) => !w.is_purchased).length;
-  
+
+  const handleSaveNickname = async () => {
+    const nickname = nicknameDraft.trim();
+
+    if (!nickname) {
+      toast({ title: "Apelido obrigatório", description: "Digite um apelido antes de salvar.", variant: "destructive" });
+      return;
+    }
+
+    if (nickname.length > 30) {
+      toast({ title: "Apelido muito longo", description: "O apelido deve ter no máximo 30 caracteres.", variant: "destructive" });
+      return;
+    }
+
+    setIsSavingNickname(true);
+    try {
+      await updateProfile({ nickname });
+      setIsEditingNickname(false);
+      toast({ title: "Apelido atualizado", description: "Seu novo apelido já aparece na Home e no Perfil." });
+    } catch (error) {
+      console.error("Erro ao atualizar apelido:", error);
+      toast({ title: "Não foi possível atualizar", description: error?.message || "Tente novamente.", variant: "destructive" });
+    } finally {
+      setIsSavingNickname(false);
+    }
+  };
+
+  const handleCancelNickname = () => {
+    setNicknameDraft(user?.nickname || "");
+    setIsEditingNickname(false);
+  };
+
   const handleLogout = async () => {
     try {
       await logout();
     } catch (error) {
       console.error("Erro ao sair da conta:", error);
-      window.alert("Não foi possível sair da conta. Tente novamente.");
+      toast({ title: "Erro ao sair da conta", description: "Tente novamente.", variant: "destructive" });
     }
   };
-  
+
   return (
     <div className="px-4 pt-6 pb-24 max-w-2xl mx-auto space-y-6">
       <motion.div
@@ -101,6 +141,78 @@ export default function Profile() {
           Perfil da sua conta Millennium Collection
         </p>
       </motion.div>
+
+      <section className="glass rounded-xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-foreground">Meu apelido</h2>
+            <p className="text-xs text-muted-foreground mt-1">
+              Esse nome aparece na Home e no seu Perfil.
+            </p>
+          </div>
+          {!isEditingNickname && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsEditingNickname(true)}
+              className="shrink-0 gap-2"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Editar
+            </Button>
+          )}
+        </div>
+
+        {isEditingNickname ? (
+          <div className="space-y-3">
+            <label className="text-xs text-muted-foreground" htmlFor="profile-nickname">
+              Apelido (até 30 caracteres)
+            </label>
+            <Input
+              id="profile-nickname"
+              value={nicknameDraft}
+              onChange={(event) => setNicknameDraft(event.target.value)}
+              placeholder="Ex.: Duelista, Leo, Colecionador..."
+              maxLength={30}
+              autoComplete="nickname"
+              disabled={isSavingNickname}
+              className="bg-secondary/70 border-border/50"
+            />
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                onClick={handleSaveNickname}
+                disabled={isSavingNickname || !nicknameDraft.trim()}
+                className="flex-1 gap-2"
+              >
+                {isSavingNickname ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4" />
+                )}
+                Salvar apelido
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCancelNickname}
+                disabled={isSavingNickname}
+                className="gap-2"
+              >
+                <X className="w-4 h-4" />
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 rounded-lg bg-secondary/50 px-3 py-2">
+            <span className="text-sm text-foreground flex-1 truncate">
+              {user?.nickname || "Nenhum apelido definido"}
+            </span>
+          </div>
+        )}
+      </section>
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}
