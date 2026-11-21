@@ -1,20 +1,31 @@
-
-import React, { createContext, useState, useContext, useEffect, useCallback } from 'react';
-import { supabase } from '@/api/supabaseClient';
+import React, {
+  createContext,
+  useState,
+  useContext,
+  useEffect,
+  useCallback,
+} from "react";
+import { supabase } from "@/api/supabaseClient";
+import { queryClientInstance } from "@/lib/query-client";
 
 const AuthContext = createContext();
 
 const normalizeUser = (user) => {
   if (!user) return null;
 
+  const metadata = user.user_metadata || {};
+
   return {
     id: user.id,
     email: user.email,
-    full_name:
-      user.user_metadata?.full_name ||
-      user.user_metadata?.name ||
-      '',
-    ...user.user_metadata,
+    full_name: metadata.full_name || metadata.name || "",
+    nickname: metadata.nickname || "",
+    avatar_url:
+      metadata.avatar_url ||
+      metadata.picture ||
+      metadata.avatar ||
+      "",
+    ...metadata,
   };
 };
 
@@ -22,7 +33,7 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
-  const [isLoadingPublicSettings, setIsLoadingPublicSettings] = useState(false);
+  const [isLoadingPublicSettings] = useState(false);
   const [authError, setAuthError] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [appPublicSettings] = useState(null);
@@ -60,10 +71,14 @@ export const AuthProvider = ({ children }) => {
     checkUserAuth();
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         if (!mounted) return;
 
         const nextUser = normalizeUser(session?.user || null);
+
+        if (event === "SIGNED_OUT") {
+          queryClientInstance.clear();
+        }
 
         setUser(nextUser);
         setIsAuthenticated(!!nextUser);
@@ -83,16 +98,17 @@ export const AuthProvider = ({ children }) => {
 
     if (error) throw error;
 
+    queryClientInstance.clear();
     setUser(null);
     setIsAuthenticated(false);
 
     if (shouldRedirect) {
-      window.location.href = '/login';
+      window.location.href = "/login";
     }
   };
 
   const navigateToLogin = () => {
-    window.location.href = '/login';
+    window.location.href = "/login";
   };
 
   return (
@@ -120,7 +136,7 @@ export const useAuth = () => {
   const context = useContext(AuthContext);
 
   if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error("useAuth must be used within an AuthProvider");
   }
 
   return context;
