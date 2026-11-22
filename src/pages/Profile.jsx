@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { entities } from "@/api/entityClient";
@@ -16,6 +16,7 @@ import {
   Check,
   X,
   Loader2,
+  Camera,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { useToast } from "@/components/ui/use-toast";
@@ -27,6 +28,7 @@ import {
   getUserAvatarInitial,
 } from "@/lib/AuthContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { supabase } from "@/api/supabaseClient";
 
 export default function Profile() {
   const { user, logout, updateProfile } = useAuth();
@@ -34,6 +36,8 @@ export default function Profile() {
   const [isEditingNickname, setIsEditingNickname] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState(user?.nickname || "");
   const [isSavingNickname, setIsSavingNickname] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef(null);
 
   useEffect(() => {
     setNicknameDraft(user?.nickname || "");
@@ -108,6 +112,87 @@ export default function Profile() {
     setIsEditingNickname(false);
   };
 
+  const handleAvatarSelected = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    if (!allowedTypes.includes(file.type)) {
+      toast({
+        title: "Formato não permitido",
+        description: "Escolha uma imagem JPG, PNG ou WebP.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // O bucket profile-avatars está configurado com limite de 5 MB.
+    if (file.size > 5 * 1024 * 1024) {
+      toast({
+        title: "Imagem muito grande",
+        description: "Escolha uma imagem de até 5 MB.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!user?.id) {
+      toast({
+        title: "Sessão não encontrada",
+        description: "Entre novamente na sua conta e tente outra vez.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+
+    try {
+      // Cada usuário grava sempre no mesmo caminho dentro da própria pasta.
+      const filePath = `${user.id}/avatar`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("profile-avatars")
+        .upload(filePath, file, {
+          cacheControl: "0",
+          upsert: true,
+          contentType: file.type,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicData } = supabase.storage
+        .from("profile-avatars")
+        .getPublicUrl(filePath);
+
+      if (!publicData?.publicUrl) {
+        throw new Error("Não foi possível obter o endereço da foto.");
+      }
+
+      // O parâmetro evita que o navegador continue exibindo a foto antiga em cache.
+      const avatarUrl = `${publicData.publicUrl}?v=${Date.now()}`;
+
+      await updateProfile({ avatar_url: avatarUrl });
+
+      toast({
+        title: "Foto atualizada",
+        description: "Sua foto já aparece na Home e no Perfil.",
+      });
+    } catch (error) {
+      console.error("Erro ao enviar foto de perfil:", error);
+      toast({
+        title: "Não foi possível atualizar a foto",
+        description: error?.message || "Verifique sua conexão e tente novamente.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await logout();
@@ -130,6 +215,30 @@ export default function Profile() {
             {avatarInitial}
           </AvatarFallback>
         </Avatar>
+
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={handleAvatarSelected}
+          disabled={isUploadingAvatar}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mb-3 gap-2"
+          disabled={isUploadingAvatar}
+          onClick={() => avatarInputRef.current?.click()}
+        >
+          {isUploadingAvatar ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Camera className="w-4 h-4" />
+          )}
+          {isUploadingAvatar ? "Enviando foto..." : "Alterar foto"}
+        </Button>
 
         <h1 className="font-display text-lg font-bold text-foreground">
           {displayName}
