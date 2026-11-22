@@ -1,8 +1,9 @@
-// Inspired by react-hot-toast library
+
 import { useState, useEffect } from "react";
 
 const TOAST_LIMIT = 20;
-const TOAST_REMOVE_DELAY = 1000000;
+const TOAST_REMOVE_DELAY = 250;
+const TOAST_DURATION = 5000;
 
 const actionTypes = {
   ADD_TOAST: "ADD_TOAST",
@@ -19,11 +20,10 @@ function genId() {
 }
 
 const toastTimeouts = new Map();
+const autoDismissTimeouts = new Map();
 
 const addToRemoveQueue = (toastId) => {
-  if (toastTimeouts.has(toastId)) {
-    return;
-  }
+  if (toastTimeouts.has(toastId)) return;
 
   const timeout = setTimeout(() => {
     toastTimeouts.delete(toastId);
@@ -36,13 +36,24 @@ const addToRemoveQueue = (toastId) => {
   toastTimeouts.set(toastId, timeout);
 };
 
-const _clearFromRemoveQueue = (toastId) => {
-  const timeout = toastTimeouts.get(toastId);
-  if (timeout) {
-    clearTimeout(timeout);
-    toastTimeouts.delete(toastId);
+function dismissToast(toastId) {
+  if (toastId) {
+    const autoTimeout = autoDismissTimeouts.get(toastId);
+
+    if (autoTimeout) {
+      clearTimeout(autoTimeout);
+      autoDismissTimeouts.delete(toastId);
+    }
+  } else {
+    autoDismissTimeouts.forEach((timeout) => clearTimeout(timeout));
+    autoDismissTimeouts.clear();
   }
-};
+
+  dispatch({
+    type: actionTypes.DISMISS_TOAST,
+    toastId,
+  });
+}
 
 export const reducer = (state, action) => {
   switch (action.type) {
@@ -63,8 +74,6 @@ export const reducer = (state, action) => {
     case actionTypes.DISMISS_TOAST: {
       const { toastId } = action;
 
-      // ! Side effects ! - This could be extracted into a dismissToast() action,
-      // but I'll keep it here for simplicity
       if (toastId) {
         addToRemoveQueue(toastId);
       } else {
@@ -77,25 +86,24 @@ export const reducer = (state, action) => {
         ...state,
         toasts: state.toasts.map((t) =>
           t.id === toastId || toastId === undefined
-            ? {
-                ...t,
-                open: false,
-              }
+            ? { ...t, open: false }
             : t
         ),
       };
     }
+
     case actionTypes.REMOVE_TOAST:
       if (action.toastId === undefined) {
-        return {
-          ...state,
-          toasts: [],
-        };
+        return { ...state, toasts: [] };
       }
+
       return {
         ...state,
         toasts: state.toasts.filter((t) => t.id !== action.toastId),
       };
+
+    default:
+      return state;
   }
 };
 
@@ -105,6 +113,7 @@ let memoryState = { toasts: [] };
 
 function dispatch(action) {
   memoryState = reducer(memoryState, action);
+
   listeners.forEach((listener) => {
     listener(memoryState);
   });
@@ -113,14 +122,13 @@ function dispatch(action) {
 function toast({ ...props }) {
   const id = genId();
 
-  const update = (props) =>
+  const update = (newProps) =>
     dispatch({
       type: actionTypes.UPDATE_TOAST,
-      toast: { ...props, id },
+      toast: { ...newProps, id },
     });
 
-  const dismiss = () =>
-    dispatch({ type: actionTypes.DISMISS_TOAST, toastId: id });
+  const dismiss = () => dismissToast(id);
 
   dispatch({
     type: actionTypes.ADD_TOAST,
@@ -134,6 +142,12 @@ function toast({ ...props }) {
     },
   });
 
+  const autoTimeout = setTimeout(() => {
+    dismiss();
+  }, TOAST_DURATION);
+
+  autoDismissTimeouts.set(id, autoTimeout);
+
   return {
     id,
     dismiss,
@@ -146,19 +160,21 @@ function useToast() {
 
   useEffect(() => {
     listeners.push(setState);
+
     return () => {
       const index = listeners.indexOf(setState);
+
       if (index > -1) {
         listeners.splice(index, 1);
       }
     };
-  }, [state]);
+  }, []);
 
   return {
     ...state,
     toast,
-    dismiss: (toastId) => dispatch({ type: actionTypes.DISMISS_TOAST, toastId }),
+    dismiss: dismissToast,
   };
 }
 
-export { useToast, toast }; 
+export { useToast, toast };
