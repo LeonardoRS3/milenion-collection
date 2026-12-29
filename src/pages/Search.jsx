@@ -86,9 +86,30 @@ function getNewestSortValue(card) {
   return date == null ? null : -date;
 }
 
+function isLinkMonster(card) {
+  const type = normalizeText(card?.type);
+  const frameType = normalizeText(card?.frameType);
+  return type.includes("link monster") || frameType === "link";
+}
+
 function getLevelOrRank(card) {
-  const value = card?.level ?? card?.linkval;
-  return Number.isFinite(Number(value)) ? Number(value) : null;
+  // A API pode incluir level=0 em alguns registros Link.
+  // Para Link Monster, linkval é a fonte correta; para os demais, usa level/rank.
+  const value = isLinkMonster(card) ? card?.linkval : card?.level;
+
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? numericValue : null;
+}
+
+function getLevelLabel(card) {
+  if (isLinkMonster(card)) return "Link";
+  const type = normalizeText(card?.type);
+  if (type.includes("xyz")) return "Rank";
+  return "Nível";
 }
 
 function getBanlistStatus(card, format) {
@@ -111,7 +132,8 @@ function matchesCategory(card, category) {
   if (category === "synchro") return type.includes("synchro monster");
   if (category === "xyz") return type.includes("xyz monster");
   if (category === "link") return type.includes("link monster");
-  if (category === "ritual") return type.includes("ritual monster");
+  // Inclui Ritual Monster e Ritual Effect Monster (incluindo versões Pêndulo).
+  if (category === "ritual") return type.includes("ritual") && type.includes("monster");
   if (category === "pendulum") return type.includes("pendulum");
   return true;
 }
@@ -226,8 +248,8 @@ function CatalogCard({ card, onOpen, onAddCollection, onAddWishlist }) {
             ATK {card.atk ?? "—"} / DEF {card.def ?? "—"}
           </p>
         )}
-        {!stats && level != null && (
-          <p className="mt-1 text-[10px] text-muted-foreground">Nível/Rank {level}</p>
+        {level != null && (
+          <p className="mt-1 text-[10px] text-muted-foreground">{getLevelLabel(card)} {level}</p>
         )}
       </button>
       <div className="flex gap-1 border-t border-border/30 p-2">
@@ -710,57 +732,59 @@ export default function Search() {
 
       <Dialog open={!!selectedCard} onOpenChange={(open) => !open && setSelectedCard(null)}>
         {selectedCard && (
-          <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto border-border/50 bg-card">
-            <DialogHeader>
-              <DialogTitle className="pr-6 font-display text-base">{selectedCard.name}</DialogTitle>
+          <DialogContent className="flex max-h-[88dvh] w-[calc(100vw-1.5rem)] max-w-xl flex-col gap-0 overflow-hidden border-border/50 bg-card p-0 shadow-xl">
+            <DialogHeader className="shrink-0 border-b border-border/40 px-4 py-4 pr-12 text-left">
+              <DialogTitle className="font-display text-base leading-snug">{selectedCard.name}</DialogTitle>
               <DialogDescription>{selectedCard.type}</DialogDescription>
             </DialogHeader>
 
-            <div className="grid grid-cols-[112px_1fr] gap-4">
-              <img
-                src={selectedCard.card_images?.[0]?.image_url || selectedCard.card_images?.[0]?.image_url_small || ""}
-                alt={selectedCard.name}
-                className="w-full rounded-lg object-contain"
-              />
-              <div className="min-w-0 space-y-2 text-xs">
-                <p><strong>Código:</strong> {selectedCard.id}</p>
-                {selectedCard.attribute && <p><strong>Atributo:</strong> {selectedCard.attribute}</p>}
-                {selectedCard.race && <p><strong>Raça:</strong> {selectedCard.race}</p>}
-                {selectedCard.archetype && <p><strong>Arquétipo:</strong> {selectedCard.archetype}</p>}
-                {getLevelOrRank(selectedCard) != null && <p><strong>Nível / Rank / Link:</strong> {getLevelOrRank(selectedCard)}</p>}
-                {selectedCard.atk != null && <p><strong>ATK:</strong> {selectedCard.atk}</p>}
-                {selectedCard.def != null && <p><strong>DEF:</strong> {selectedCard.def}</p>}
-                {releaseDate && <p className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" /><strong>Lançamento:</strong> {new Date(releaseDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })}</p>}
-                {selectedBanlist.ban_tcg && <p><strong>Banlist TCG:</strong> {selectedBanlist.ban_tcg}</p>}
-                {selectedBanlist.ban_ocg && <p><strong>Banlist OCG:</strong> {selectedBanlist.ban_ocg}</p>}
-                {miscInfo.formats?.length > 0 && <p><strong>Formatos:</strong> {miscInfo.formats.join(", ")}</p>}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <h3 className="text-xs font-semibold">Descrição / Efeito</h3>
-              <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{selectedCard.desc}</p>
-            </div>
-
-            {selectedCard.card_sets?.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold">Coleções e raridades ({selectedCard.card_sets.length})</h3>
-                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg bg-secondary/50 p-2">
-                  {selectedCard.card_sets.slice(0, 30).map((set) => (
-                    <div key={`${set.set_code}-${set.set_name}-${set.set_rarity}`} className="flex flex-wrap justify-between gap-1 text-[10px]">
-                      <span className="text-foreground">{set.set_name} ({set.set_code})</span>
-                      <span className="text-muted-foreground">{set.set_rarity}</span>
-                    </div>
-                  ))}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
+              <div className="grid grid-cols-[104px_minmax(0,1fr)] gap-3 sm:grid-cols-[128px_minmax(0,1fr)] sm:gap-4">
+                <img
+                  src={selectedCard.card_images?.[0]?.image_url || selectedCard.card_images?.[0]?.image_url_small || ""}
+                  alt={selectedCard.name}
+                  className="w-full self-start rounded-lg object-contain"
+                />
+                <div className="min-w-0 space-y-2 break-words text-xs">
+                  <p><strong>Código:</strong> {selectedCard.id}</p>
+                  {selectedCard.attribute && <p><strong>Atributo:</strong> {selectedCard.attribute}</p>}
+                  {selectedCard.race && <p><strong>Raça:</strong> {selectedCard.race}</p>}
+                  {selectedCard.archetype && <p><strong>Arquétipo:</strong> {selectedCard.archetype}</p>}
+                  {getLevelOrRank(selectedCard) != null && <p><strong>{getLevelLabel(selectedCard)}:</strong> {getLevelOrRank(selectedCard)}</p>}
+                  {selectedCard.atk != null && <p><strong>ATK:</strong> {selectedCard.atk}</p>}
+                  {selectedCard.def != null && <p><strong>DEF:</strong> {selectedCard.def}</p>}
+                  {releaseDate && <p className="flex flex-wrap items-center gap-1"><CalendarDays className="h-3.5 w-3.5 shrink-0" /><strong>Lançamento:</strong> {new Date(releaseDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })}</p>}
+                  {selectedBanlist.ban_tcg && <p><strong>Banlist TCG:</strong> {selectedBanlist.ban_tcg}</p>}
+                  {selectedBanlist.ban_ocg && <p><strong>Banlist OCG:</strong> {selectedBanlist.ban_ocg}</p>}
+                  {miscInfo.formats?.length > 0 && <p><strong>Formatos:</strong> {miscInfo.formats.join(", ")}</p>}
                 </div>
               </div>
-            )}
 
-            <div className="grid grid-cols-2 gap-2">
-              <Button type="button" onClick={() => { setAddingCard(selectedCard); setSelectedCard(null); }} className="gap-2">
+              <div className="space-y-1">
+                <h3 className="text-xs font-semibold">Descrição / Efeito</h3>
+                <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{selectedCard.desc}</p>
+              </div>
+
+              {selectedCard.card_sets?.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold">Coleções e raridades ({selectedCard.card_sets.length})</h3>
+                  <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg bg-secondary/50 p-2">
+                    {selectedCard.card_sets.slice(0, 30).map((set) => (
+                      <div key={`${set.set_code}-${set.set_name}-${set.set_rarity}`} className="flex flex-wrap justify-between gap-1 text-[10px]">
+                        <span className="text-foreground">{set.set_name} ({set.set_code})</span>
+                        <span className="text-muted-foreground">{set.set_rarity}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid shrink-0 grid-cols-1 gap-2 border-t border-border/40 bg-card px-4 py-3 sm:grid-cols-2">
+              <Button type="button" onClick={() => { setAddingCard(selectedCard); setSelectedCard(null); }} className="w-full gap-2">
                 <Plus className="h-4 w-4" /> Adicionar à Coleção
               </Button>
-              <Button type="button" variant="outline" onClick={() => addToWishlist.mutate(selectedCard)} disabled={addToWishlist.isPending} className="gap-2">
+              <Button type="button" variant="outline" onClick={() => addToWishlist.mutate(selectedCard)} disabled={addToWishlist.isPending} className="w-full gap-2">
                 <Star className="h-4 w-4" /> Adicionar à Wishlist
               </Button>
             </div>
