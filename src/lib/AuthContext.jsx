@@ -14,19 +14,26 @@ const normalizeUser = (user) => {
   if (!user) return null;
 
   const metadata = user.user_metadata || {};
+  const profilePreferences = {
+    show_stats: metadata.profile_preferences?.show_stats !== false,
+    use_google_avatar: metadata.profile_preferences?.use_google_avatar !== false,
+  };
+  const customAvatarUrl = metadata.avatar_url || "";
+  const googleAvatarUrl = profilePreferences.use_google_avatar
+    ? metadata.picture || metadata.avatar || metadata.photo_url || ""
+    : "";
 
   return {
     ...metadata,
     id: user.id,
     email: user.email || "",
+    created_at: user.created_at || null,
     full_name: metadata.full_name || metadata.name || "",
     nickname: metadata.nickname || "",
-    avatar_url:
-      metadata.avatar_url ||
-      metadata.picture ||
-      metadata.avatar ||
-      metadata.photo_url ||
-      "",
+    bio: metadata.bio || "",
+    custom_avatar_url: customAvatarUrl,
+    profile_preferences: profilePreferences,
+    avatar_url: customAvatarUrl || googleAvatarUrl,
   };
 };
 
@@ -39,12 +46,11 @@ export const getUserDisplayName = (user) => {
   return nickname || fullName || name || "Colecionador";
 };
 
-export const getUserAvatarUrl = (user) =>
-  user?.avatar_url ||
-  user?.picture ||
-  user?.avatar ||
-  user?.photo_url ||
-  "";
+export const getUserAvatarUrl = (user) => {
+  if (user?.custom_avatar_url) return user.custom_avatar_url;
+  if (user?.profile_preferences?.use_google_avatar === false) return "";
+  return user?.avatar_url || user?.picture || user?.avatar || user?.photo_url || "";
+};
 
 export const getUserAvatarInitial = (user) =>
   getUserDisplayName(user).charAt(0).toLocaleUpperCase("pt-BR") || "C";
@@ -134,6 +140,31 @@ export const AuthProvider = ({ children }) => {
 
     if (Object.prototype.hasOwnProperty.call(updates, "avatar_url")) {
       safeUpdates.avatar_url = String(updates.avatar_url || "").trim();
+    }
+
+    if (Object.prototype.hasOwnProperty.call(updates, "bio")) {
+      const bio = String(updates.bio || "").trim();
+      if (bio.length > 160) {
+        throw new Error("A bio deve ter no máximo 160 caracteres.");
+      }
+      safeUpdates.bio = bio;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(updates, "profile_preferences")) {
+      const requestedPreferences = updates.profile_preferences || {};
+      const safePreferences = {
+        ...(currentMetadata.profile_preferences || {}),
+      };
+
+      if (Object.prototype.hasOwnProperty.call(requestedPreferences, "show_stats")) {
+        safePreferences.show_stats = Boolean(requestedPreferences.show_stats);
+      }
+
+      if (Object.prototype.hasOwnProperty.call(requestedPreferences, "use_google_avatar")) {
+        safePreferences.use_google_avatar = Boolean(requestedPreferences.use_google_avatar);
+      }
+
+      safeUpdates.profile_preferences = safePreferences;
     }
 
     const { data, error } = await supabase.auth.updateUser({
