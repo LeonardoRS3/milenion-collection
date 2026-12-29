@@ -534,13 +534,13 @@ export default function Wishlist() {
                   transition={{
                     delay: i * 0.03,
                   }}
-                  className={`glass rounded-xl p-3 flex gap-3 transition-all ${
+                  className={`glass rounded-xl p-3 flex items-stretch gap-3 transition-all ${
                     card.is_purchased
                       ? "opacity-60"
                       : ""
                   }`}
                 >
-                  <div className="w-14 h-20 flex-shrink-0 rounded-lg overflow-hidden bg-secondary">
+                  <div className="w-14 h-20 shrink-0 rounded-lg overflow-hidden bg-secondary">
                     {card.image_url ? (
                       <img
                         src={card.image_url}
@@ -555,59 +555,62 @@ export default function Wishlist() {
                     )}
                   </div>
 
-                  <div className="flex-1 min-w-0">
-                    <p
-                      className={`font-body font-semibold text-sm truncate ${
-                        card.is_purchased
-                          ? "line-through"
-                          : ""
-                      }`}
-                    >
-                      {card.card_name}
-                    </p>
+                  <div className="flex-1 min-w-0 flex flex-col gap-2">
+                    <div className="min-w-0">
+                      <p
+                        className={`font-body font-semibold text-sm leading-snug line-clamp-2 break-words ${
+                          card.is_purchased
+                            ? "line-through"
+                            : ""
+                        }`}
+                      >
+                        {card.card_name}
+                      </p>
 
-                    <div className="flex items-center gap-2 mt-1">
-                      <PriorityBadge
-                        priority={card.priority}
-                      />
+                      <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                        <PriorityBadge priority={card.priority} />
+                        <span className="text-[10px] text-muted-foreground">
+                          x{card.quantity_desired || 1}
+                        </span>
+                      </div>
 
-                      <span className="text-[10px] text-muted-foreground">
-                        x{card.quantity_desired || 1}
-                      </span>
+                      {card.target_price > 0 && (
+                        <p className="text-[10px] text-gold mt-1 font-display">
+                          Alvo: R${" "}
+                          {Number(card.target_price).toFixed(2)}
+                        </p>
+                      )}
                     </div>
 
-                    {card.target_price > 0 && (
-                      <p className="text-[10px] text-gold mt-1 font-display">
-                        Alvo: R${" "}
-                        {Number(card.target_price).toFixed(2)}
-                      </p>
-                    )}
-                  </div>
+                    <div className="mt-auto flex items-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 min-w-0 flex-1 justify-center gap-1.5 px-2 text-xs font-semibold border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary"
+                        onClick={() => acquireCard.mutate(card)}
+                        disabled={acquireCard.isPending}
+                        aria-label={`Marcar ${card.card_name} como adquirido e adicionar à coleção`}
+                      >
+                        {acquireCard.isPending ? (
+                          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">Já adquiri</span>
+                      </Button>
 
-                  <div className="flex flex-col gap-1.5 flex-shrink-0">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-8 w-8"
-                     onClick={() => acquireCard.mutate(card)}
-                    >
-                     {acquireCard.isPending ? (
-  <Loader2 className="w-4 h-4 animate-spin" />
-) : (
-  "Já adquirido"
-)}
-                    </Button>
-
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-8 w-8"
-                      onClick={() =>
-                        deleteCard.mutate(card.id)
-                      }
-                    >
-                      <Trash2 className="w-4 h-4 text-destructive" />
-                    </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => deleteCard.mutate(card.id)}
+                        aria-label={`Remover ${card.card_name} da wishlist`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    </div>
                   </div>
                 </motion.div>
               ))}
